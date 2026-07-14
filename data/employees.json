@@ -1,0 +1,5 @@
+[
+  {"name": "Alice", "department": "HR", "role": "Manager"},
+  {"name": "Bob", "department": "Engineering", "role": "Senior Software Engineer"},
+  {"name": "Carol", "department": "Finance", "role": "Analyst"}
+]
