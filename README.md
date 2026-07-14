@@ -4,24 +4,34 @@ A security-first FastAPI service that authenticates a request, validates it, loo
 
 ## Architecture
 
-`POST /ask` flows through Pydantic request validation, an API-key dependency, a prompt-injection guard, deterministic employee lookup, and then the optional AI summarizer. The business lookup is authoritative; the LLM only summarizes a record that has already been found. `GET /health` is an unauthenticated liveness endpoint.
+`POST /ask` flows through Pydantic request validation, an API-key dependency, a per-IP SlowAPI limit of five requests per minute, a prompt-injection guard, deterministic employee lookup, and then the optional AI summarizer. The business lookup is authoritative; the LLM only summarizes a record that has already been found. `GET /health` is an unauthenticated liveness endpoint.
 
 | Module | Responsibility |
 | --- | --- |
 | `app/auth.py` | Constant-time API-key comparison and failed-auth audit events |
 | `app/security.py` | Client-IP handling and prompt-injection phrase guard |
 | `app/business.py` | Deterministic JSON employee lookup |
-| `app/ai.py` | Optional OpenAI summarization with deterministic fallback |
+| `app/ai.py` | Optional OpenAI/OpenRouter summarization, output guard, timeout/retry, and deterministic fallback |
 | `app/logger.py` | Rotating, privacy-safe audit log |
 | `app/main.py` | Routes, dependency wiring, generic error handlers, security headers |
 
 ## Security decisions and threat model
 
-The service protects against unauthorized requests, malformed/oversized JSON, accidental secret disclosure in logs, prompt-injection attempts, and LLM/provider outages. API keys come only from `APP_API_KEY` in the environment; they are never hardcoded or written to audit logs. Comparisons use `hmac.compare_digest` to reduce timing leakage. Validation errors and unexpected errors return generic client messages without stack traces.
+API key authentication was selected because this is a service-to-service API with a small, controlled caller set. It is simple to rotate, keeps the external contract small, and uses `hmac.compare_digest` for constant-time comparison. Keys come only from `APP_API_KEY` in the environment; they are never hardcoded or written to audit logs.
 
-The prompt guard rejects the requested high-risk phrases before any business or AI operation. It is a defense-in-depth control, not a substitute for authorization. The AI layer receives only trusted employee fields, not the original user prompt, and a deterministic response remains available when no OpenAI key is set or the provider fails.
+Business logic executes before the LLM so employee existence and fields come solely from the authoritative local directory. The LLM receives only that trusted record—not the original question—and can only produce a bounded, plain-text summary. OpenRouter calls have a 20-second timeout and one SDK retry for transient failures; outages fall back to the deterministic summary without exposing provider details.
 
-Audit events include timestamp, peer IP, event type, and allow-listed metadata for validation failures, authentication failures, business actions, successful requests, and server errors. They intentionally exclude request bodies, questions, API keys, and OpenAI keys. By default the peer socket IP is used. Enable `TRUSTED_PROXY_HEADERS=true` only when a trusted reverse proxy overwrites `X-Forwarded-For`.
+| Threat | Mitigation |
+| --- | --- |
+| Unauthorized Access | API key authentication with constant-time comparison |
+| Prompt Injection | Phrase-based prompt guard before business and AI processing |
+| Malformed Input | Pydantic validation with generic 422 responses |
+| Timing Attack | `hmac.compare_digest()` |
+| Secret Leakage | Environment variables, ignored `.env`, and allow-listed audit fields |
+| Information Disclosure | Generic error responses, no stack traces, and an AI output guard |
+| API Abuse | SlowAPI rate limit of 5 requests/minute/client IP |
+
+Audit events include a UTC timestamp, request UUID, peer IP, endpoint, action, status, and HTTP status code for validation failures, authentication failures, prompt-injection and rate-limit rejections, business actions, successful requests, and server errors. They intentionally exclude request bodies, questions, API keys, OpenRouter keys, and exception details. Every response includes `X-Request-ID`. By default the peer socket IP is used. Enable `TRUSTED_PROXY_HEADERS=true` only when a trusted reverse proxy overwrites `X-Forwarded-For`.
 
 ## Run locally
 
@@ -58,15 +68,35 @@ Successful employee responses include both a human-readable `response` and struc
 }
 ```
 
+`GET /health` returns the loaded directory state, whether an AI provider is configured, and the service version:
+
+```json
+{
+  "status": "ok",
+  "employee_db": "loaded",
+  "ai_provider": "connected",
+  "version": "1.0.1"
+}
+```
+
 ## Test
 
 ```bash
 pytest -q
 ```
 
-Tests cover successful requests, invalid keys, missing fields, invalid payloads, prompt injection, employee-not-found behavior, and health checks. Audit output is written to `logs/audit.log` at runtime (and is ignored by Git).
+Tests cover successful requests, invalid keys, missing fields, invalid payloads, prompt injection, employee-not-found behavior, AI fallback mode, request IDs, health checks, and rate limiting. Audit output is written to `logs/audit.log` at runtime (and is ignored by Git).
+
+## Future improvements
+
+- Replace shared API keys with short-lived JWTs and key rotation.
+- Add role-based access control (RBAC) and tenant scoping for employee data.
+- Add CI-based SAST, dependency scanning, secret scanning, and DAST against a staged deployment.
+- Move rate-limit state to Redis for consistent enforcement across multiple replicas.
 
 ## Docker
+
+The minimal Python slim image runs as a non-root `app` user, enables unbuffered logs, and includes a `/health` Docker `HEALTHCHECK`.
 
 ```bash
 cp .env.example .env

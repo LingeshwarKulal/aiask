@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -41,3 +43,6 @@ class HealthResponse(BaseModel):
     """Liveness response."""
 
     status: str = "ok"
+    employee_db: Literal["loaded"]
+    ai_provider: Literal["connected", "mock"]
+    version: str = "1.0.1"

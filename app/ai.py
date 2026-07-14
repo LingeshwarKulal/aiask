@@ -3,11 +3,31 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from .models import Employee
 
 
 logger = logging.getLogger(__name__)
+
+_HTML_TAG_PATTERN = re.compile(r"<[^>]*>")
+_MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MARKDOWN_FORMATTING_PATTERN = re.compile(r"[`*_~]")
+_MARKDOWN_LINE_PREFIX_PATTERN = re.compile(r"(?m)^\s*(?:#{1,6}|>|[-+])\s*")
+
+
+def guard_ai_response(response: str | None, fallback: str) -> str:
+    """Return a plain, bounded AI response or the safe deterministic fallback."""
+    if not isinstance(response, str):
+        return fallback
+    cleaned = _MARKDOWN_LINK_PATTERN.sub(r"\1", response)
+    cleaned = _HTML_TAG_PATTERN.sub("", cleaned)
+    cleaned = _MARKDOWN_LINE_PREFIX_PATTERN.sub("", cleaned)
+    cleaned = _MARKDOWN_FORMATTING_PATTERN.sub("", cleaned)
+    cleaned = " ".join(cleaned.split())
+    if not cleaned or len(cleaned) > 500:
+        return fallback
+    return cleaned
 
 
 def deterministic_employee_summary(employee: Employee) -> str:
@@ -31,7 +51,7 @@ def summarize_employee(
     """
     fallback = deterministic_employee_summary(employee)
     if not api_key:
-        return fallback
+        return guard_ai_response(fallback, fallback)
 
     try:
         from openai import OpenAI
@@ -44,7 +64,13 @@ def summarize_employee(
             }.items()
             if value
         }
-        client_options: dict[str, object] = {"api_key": api_key}
+        client_options: dict[str, object] = {
+            "api_key": api_key,
+            "timeout": 20.0,
+            # The SDK retries transient connection, timeout, 429, and 5xx
+            # failures. One retry means at most two provider attempts.
+            "max_retries": 1,
+        }
         if base_url:
             client_options["base_url"] = base_url
         if default_headers:
@@ -72,8 +98,8 @@ def summarize_employee(
             ],
         )
         result = completion.choices[0].message.content
-        return result.strip() if result and result.strip() else fallback
+        return guard_ai_response(result, fallback)
     except Exception:  # Provider outages must not break deterministic business action.
         # Do not include provider exception text: it can contain sensitive context.
         logger.warning("AI provider unavailable; using deterministic summary")
-        return fallback
+        return guard_ai_response(fallback, fallback)

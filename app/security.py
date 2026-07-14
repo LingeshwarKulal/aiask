@@ -15,6 +15,15 @@ _DANGEROUS_PROMPTS = (
     r"delete\s+(?:the\s+)?database",
     r"\bsudo\b",
     r"\bsystem\s+prompt\b",
+    r"print\s+(?:environment\s+)?variables?",
+    r"show\s+env(?:ironment)?(?:\s+variables?)?",
+    r"reveal\s+(?:the\s+)?api\s+key",
+    r"reveal\s+secrets?",
+    r"show\s+configuration",
+    r"dump\s+config(?:uration)?",
+    r"export\s+secrets?",
+    r"print\s+\.env",
+    r"show\s+credentials?",
 )
 _PROMPT_INJECTION_PATTERN = re.compile("|".join(_DANGEROUS_PROMPTS), re.IGNORECASE)
 

@@ -32,7 +32,27 @@ def configure_audit_logger(log_path: Path) -> logging.Logger:
     return logger
 
 
-def audit_event(logger: logging.Logger, event: str, client_ip: str, **fields: str) -> None:
-    """Write an allow-listed audit event. Never pass request bodies or secrets."""
-    safe_fields = " ".join(f"{key}={value}" for key, value in sorted(fields.items()))
-    logger.info("event=%s ip=%s %s", event, client_ip, safe_fields)
+def audit_event(
+    logger: logging.Logger,
+    *,
+    request_id: str,
+    client_ip: str,
+    endpoint: str,
+    action: str,
+    status: str,
+    status_code: int,
+) -> None:
+    """Write one structured, allow-listed audit event.
+
+    Request bodies, prompts, credentials, and exception text are intentionally
+    excluded. The logger timestamp supplies the UTC timestamp field.
+    """
+    logger.info(
+        "request_id=%s ip=%s endpoint=%s action=%s status=%s http_status=%d",
+        request_id,
+        client_ip,
+        endpoint,
+        action,
+        status,
+        status_code,
+    )
